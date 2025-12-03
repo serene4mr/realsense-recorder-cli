@@ -15,6 +15,7 @@ class FrameCapturer:
     
     Handles:
     - Frame acquisition from pipeline
+    - Depth post-processing (temporal, spatial, hole-fill filters)
     - Depth-to-RGB alignment
     - Data conversion to numpy arrays
     - Frame timing and counting
@@ -39,18 +40,34 @@ class FrameCapturer:
         # Initialize alignment (align depth to color frame)
         self.align = rs.align(rs.stream.color)
 
+        # Initialize post-processing filters for depth enhancement
+        # Temporal filter: smooths depth data over time (reduces flickering)
+        self.temporal_filter = rs.temporal_filter()
+        self.temporal_filter.set_option(rs.option.holes_fill, 3)  # Fill holes in temporal smoothing
+        
+        # Spatial filter: edge-preserving spatial smoothing (reduces noise)
+        self.spatial_filter = rs.spatial_filter()
+        self.spatial_filter.set_option(rs.option.filter_magnitude, 2)
+        self.spatial_filter.set_option(rs.option.filter_smooth_alpha, 0.5)
+        self.spatial_filter.set_option(rs.option.filter_smooth_delta, 20)
+        self.spatial_filter.set_option(rs.option.holes_fill, 1)
+        
+        # Hole fill filter: fills remaining holes in depth data
+        self.hole_fill_filter = rs.hole_filling_filter()
+        self.hole_fill_filter.set_option(rs.option.holes_fill, 2)  # Farest from around
+
         self.frame_count = 0
         self._depth_scale: float | None = None
-        logger.info("FrameCapturer initialized")
+        logger.info("FrameCapturer initialized with post-processing filters")
 
     def capture_frame(self) -> tuple[np.ndarray, np.ndarray]:
         """
-        Capture one aligned RGB-depth frame pair.
+        Capture one aligned RGB-depth frame pair with post-processing applied.
         
         Returns:
             tuple: (rgb_frame, depth_frame) as numpy arrays
                 - rgb_frame: shape (H, W, 3), dtype uint8, BGR format
-                - depth_frame: shape (H, W), dtype uint16, mm
+                - depth_frame: shape (H, W), dtype uint16, mm (post-processed)
 
         """
 
@@ -64,10 +81,22 @@ class FrameCapturer:
             
             # Apply alignment (depth → color coordinate system)
             aligned_frames = self.align.process(frames)
-
+            
+            # Extract aligned depth frame
+            aligned_depth = aligned_frames.get_depth_frame()
+            if not aligned_depth:
+                raise FrameCaptureError("Missing aligned depth frame")
+            
+            # Apply post-processing filters to aligned depth frame
+            # Order: temporal -> spatial -> hole fill
+            # This improves depth quality by reducing noise, smoothing, and filling holes
+            aligned_depth = self.temporal_filter.process(aligned_depth)
+            aligned_depth = self.spatial_filter.process(aligned_depth)
+            aligned_depth = self.hole_fill_filter.process(aligned_depth)
+            
             # Extract aligned frames
             color_frame = aligned_frames.get_color_frame()
-            depth_frame = aligned_frames.get_depth_frame()
+            depth_frame = aligned_depth
             
             # Validate frames exist
             if not color_frame or not depth_frame:

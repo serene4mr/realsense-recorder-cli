@@ -38,6 +38,15 @@ def parse_args() -> argparse.Namespace:
         choices=["CRITICAL", "ERROR", "WARNING", "INFO", "DEBUG"],
         help="Logging verbosity (default: INFO)",
     )
+    parser.add_argument(
+        "--preset",
+        default=None,
+        choices=["HighAccuracy", "HighDensity", "MediumDensity", "Hand", "Default"],
+        help="RealSense visual preset for depth sensor. "
+             "HighAccuracy: prioritize accuracy, HighDensity: maximize fill factor, "
+             "MediumDensity: balanced, Hand: optimized for hand tracking, "
+             "Default: best visual appeal. If not specified, uses default sensor settings.",
+    )
     return parser.parse_args()
 
 def _configure_logging(level: str) -> None:
@@ -65,8 +74,10 @@ def main() -> int:
     logger.info("Output directory: %s", args.output_dir)
     logger.info("Preview: %s", "enabled" if not args.no_preview else "disabled")
     logger.info("Log level: %s", args.log_level)
+    if args.preset:
+        logger.info("Visual preset: %s", args.preset)
 
-    camera_manager = CameraManager()
+    camera_manager = CameraManager(preset=args.preset)
 
     try:
         camera_manager.connect(args.device_index)
@@ -86,6 +97,7 @@ def main() -> int:
         "camera_info": camera_manager.get_camera_info(),
         "log_level": args.log_level,
         "preview_enabled": not args.no_preview,
+        "visual_preset": args.preset,
     }
 
     frame_idx = 0

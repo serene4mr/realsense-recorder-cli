@@ -27,11 +27,23 @@ class CameraManager:
     DEPTH_FPS = 30
     DEPTH_FORMAT = rs.format.z16  # 16-bit depth
 
-    def __init__(self):
-
+    def __init__(self, preset: Optional[str] = None):
+        """
+        Initialize camera manager.
+        
+        Args:
+            preset: Optional RealSense visual preset name. Common presets:
+                   - "HighAccuracy": Prioritizes depth accuracy
+                   - "HighDensity": Maximizes fill factor (more depth points)
+                   - "MediumDensity": Balanced fill factor and accuracy
+                   - "Hand": Optimized for hand tracking
+                   - "Default": Best visual appeal
+                   If None, uses default sensor settings.
+        """
         self.pipeline: Optional[rs.pipeline] = None
         self.config: Optional[rs.config] = None
         self.device: Optional[rs.device] = None
+        self.preset: Optional[str] = preset
 
     def enumerate_devices(self) -> List[Dict[str, str]]:
         """
@@ -104,6 +116,10 @@ class CameraManager:
 
             # Get device and camera info
             self.device = profile.get_device()
+            
+            # Apply visual preset if specified
+            if self.preset:
+                self._apply_preset(self.preset)
 
         except Exception as e:
             logger.error(f"Camera connection failed: {e}")
@@ -189,6 +205,65 @@ class CameraManager:
         except Exception as e:
             logger.error("Stream configuration failed: %s", e)
             raise CameraConfigError(f"Stream configuration failed: {e}") from e
+    
+    def _apply_preset(self, preset_name: str):
+        """
+        Apply a RealSense visual preset to the depth sensor.
+        
+        Args:
+            preset_name: Name of the preset to apply
+        """
+        try:
+            # Check if device is available
+            if not self.device:
+                logger.warning("Cannot apply preset: device not available")
+                return
+            
+            # Get depth sensor
+            try:
+                depth_sensor = self.device.first_depth_sensor()
+            except RuntimeError:
+                logger.warning(
+                    f"Device does not have a depth sensor. "
+                    f"Skipping preset '{preset_name}'"
+                )
+                return
+            
+            # Available presets mapping
+            # Try to access preset enum - may vary by pyrealsense2 version
+            try:
+                preset_map = {
+                    "HighAccuracy": rs.rs400_visual_preset.HighAccuracy,
+                    "HighDensity": rs.rs400_visual_preset.HighDensity,
+                    "MediumDensity": rs.rs400_visual_preset.MediumDensity,
+                    "Hand": rs.rs400_visual_preset.Hand,
+                    "Default": rs.rs400_visual_preset.Default,
+                }
+            except AttributeError:
+                # Fallback: try accessing as integer values if enum not available
+                # These are typical preset values (may need adjustment per SDK version)
+                preset_map = {
+                    "HighAccuracy": 3,
+                    "HighDensity": 2,
+                    "MediumDensity": 1,
+                    "Hand": 4,
+                    "Default": 0,
+                }
+            
+            preset_value = preset_map.get(preset_name)
+            if preset_value is None:
+                logger.warning(
+                    f"Unknown preset '{preset_name}'. "
+                    f"Available presets: {', '.join(preset_map.keys())}"
+                )
+                return
+            
+            # Apply the preset using depth sensor option
+            depth_sensor.set_option(rs.option.visual_preset, preset_value)
+            logger.info(f"Applied visual preset: {preset_name}")
+            
+        except Exception as e:
+            logger.warning(f"Failed to apply preset '{preset_name}': {e}")
 
     def get_camera_info(self):
         """Get camera metadata"""
